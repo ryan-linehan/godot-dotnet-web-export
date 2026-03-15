@@ -54,6 +54,52 @@ jobs:
             godot\bin\glue\**
 
 
+  build-linux-editor:
+    runs-on: ubuntu-latest
+
+    needs: build-windows-editor
+
+    env:
+      SCONS_FLAGS: >-
+        optimize=speed
+        ccflags="-DNDEBUG"
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          submodules: recursive
+
+      - name: Set Up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: 3.x
+
+      - name: Set Up SCons
+        run: |
+          sudo apt-get update
+          sudo apt-get install scons -y
+
+      - name: Download Mono Glue From Editor Build
+        uses: actions/download-artifact@v8
+        with:
+          name: godot.windows.mono.${{ env.BUILD_NAME }}.editor
+          path: godot/bin
+
+      - name: Copy Mono Glue
+        run: cp -rf godot/bin/glue/* godot/modules/mono/glue
+
+      - name: Build Editor (Linux)
+        run: scons -C godot target=editor platform=linuxbsd module_mono_enabled=yes ${{ env.SCONS_FLAGS }}
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: godot.linux.mono.${{ env.BUILD_NAME }}.editor
+          path: godot/bin/godot.linuxbsd.editor.x86_64.mono
+
+
   # Must build export templates on Linux due to the "command line too long" error on windows.
   build-export-template-release:
     runs-on: ubuntu-latest
@@ -285,3 +331,67 @@ jobs:
             Games exported for the web do not support all features.
 
             See the main README for more information.**
+
+
+  publish-container:
+    runs-on: ubuntu-latest
+
+    needs: [build-linux-editor, build-export-template-release, build-export-template-debug, build-final-zip]
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Download Linux Editor
+        uses: actions/download-artifact@v8
+        with:
+          name: godot.linux.mono.${{ env.BUILD_NAME }}.editor
+          path: docker-context
+
+      - name: Download Release Template
+        uses: actions/download-artifact@v8
+        with:
+          name: godot.windows.mono.${{ env.BUILD_NAME }}.template_release
+          path: docker-context
+
+      - name: Download Debug Template
+        uses: actions/download-artifact@v8
+        with:
+          name: godot.windows.mono.${{ env.BUILD_NAME }}.template_debug
+          path: docker-context
+
+      - name: Prepare Docker Context
+        run: |
+          cd docker-context
+          mv godot.linuxbsd.editor.x86_64.mono godot-editor
+          mv godot.web.template_release.wasm32.mono.zip web_release.zip
+          mv godot.web.template_debug.wasm32.mono.zip web_debug.zip
+          cp ../Dockerfile .
+          cp ../entrypoint.sh .
+
+      - name: Set Up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log In to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and Push Container Image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker-context
+          push: true
+          build-args: |
+            GODOT_VERSION=${{ needs.build-final-zip.outputs.version }}-${{ needs.build-final-zip.outputs.status }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/godot-dotnet-web-export:${{ needs.build-final-zip.outputs.version }}-${{ needs.build-final-zip.outputs.status }}
+            ghcr.io/${{ github.repository_owner }}/godot-dotnet-web-export:latest
