@@ -19,6 +19,10 @@ run/main_scene="uid://dysrdtohgnumb"
 config/features=PackedStringArray("4.6", "C#", "GL Compatibility")
 config/icon="res://icon.svg"
 
+[autoload]
+
+EventBus="*res://scripts/EventBus.cs"
+
 [dotnet]
 
 project/assembly_name="net-web-example"
